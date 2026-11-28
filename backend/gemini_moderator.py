@@ -2,6 +2,7 @@ import os
 import re
 import json
 import logging
+import urllib.request
 from typing import Dict, Any, List, Optional
 try:
     from dotenv import load_dotenv
@@ -16,6 +17,21 @@ logger = logging.getLogger("gemini_moderator")
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 AI_LOG_PATH = ROOT_DIR / "ai_requests.log"
+
+
+def get_gemini_proxy() -> str:
+    return (os.getenv("GEMINI_PROXY") or "").strip()
+
+
+def open_url_with_optional_proxy(req: Any, timeout: int = 10):
+    proxy = get_gemini_proxy()
+    if proxy:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy, "https": proxy})
+        )
+        return opener.open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
+
 
 def log_ai_request(provider: str, model: str, url: str, payload: Any, response_text: str, error: Optional[str] = None):
     enabled = os.getenv("AI_API_LOGGING", "false").lower() in ("true", "1", "yes")
@@ -154,8 +170,10 @@ def analyze_message_with_ai(text: str, user_history_summary: Optional[str] = Non
     except Exception:
         settings = {}
 
-    ai_provider = settings.get("aiProvider", "google")
-    ai_model = settings.get("aiModelName", "yandexgpt-5.1" if ai_provider == "yandex" else "gemini-2.5-flash")
+    ai_provider = settings.get("aiProvider", "yandex")
+    ai_provider = "yandex"
+    ai_model = settings.get("aiModelName", "aliceai-llm-flash2" if ai_provider == "yandex" else "gemini-3.6-flash")
+    #ai_model = "aliceai-llm-flash"
 
     safe_text = text.replace('"', '\\"')
     user_context = f"Контекст пользователя: {user_history_summary}\n" if user_history_summary else ""
@@ -164,16 +182,13 @@ def analyze_message_with_ai(text: str, user_history_summary: Optional[str] = Non
 Твоя задача — проанализировать сообщение пользователя, выявить ненормативную лексику (мат, завуалированный мат, эвфемизмы, транслит), оценить эмоциональную тональность, степень токсичности и выставить оценку от -5 до +5.
 
 Правила шкалы оценки (score строго от -5 до +5):
-- +5: Исключительная польза, решение проблем других участников, глубокий конструктив, высокая вежливость.
-- +3 до +4: Дружелюбное, полезное, позитивное общение, поддержка, благодарность.
-- +1 до +2: Приятная беседа, легкий позитив, приветствие.
+- 5: Исключительная польза, решение проблем других участников, глубокий конструктив, высокая вежливость.
+- 3 до 4: Дружелюбное, полезное, позитивное общение, поддержка, благодарность.
+- 1 до 2: Приятная беседа, легкий позитив, приветствие.
 - 0: Полностью нейтральный текст, вопрос по теме, ссылка без спама, технический ответ.
 - -1 до -2: Легкая пассивная агрессия, сарказм, токсичный тон, переход на личности, капс-крик.
 - -3 до -4: Явные оскорбления, унижение, нецензурная брань/мат (даже легкий или скрытый точками), спам.
 - -5: Жесткий мат, прямые угрозы расправой, разжигание ненависти, деструктивный троллинг.
-
-Сообщение для анализа: "{safe_text}"
-{user_context}
 Ответь в строгом формате JSON:
 {{
   "score": -5..5,
@@ -192,9 +207,12 @@ def analyze_message_with_ai(text: str, user_history_summary: Optional[str] = Non
         if ai_provider == "yandex":
             yandex_cloud_folder = os.getenv("YANDEX_FOLDERID") or os.getenv("YANDEX_FOLDER_ID") or "b1g_default_folder"
             yandex_cloud_api_key = os.getenv("YANDEX_APIKEY") or os.getenv("YANDEX_API_KEY") or os.getenv("YANDEX_TOKEN") or ""
-            yandex_cloud_model = ai_model if ai_model else "aliceai-llm-flash/latest"
+            yandex_cloud_model = ai_model
+            user_message = f'Сообщение для анализа: "{safe_text}"'
+            if user_context:
+                user_message += f"\n{user_context.strip()}"
 
-            try:
+            try:                
                 import openai
                 client = openai.OpenAI(
                     api_key=yandex_cloud_api_key,
@@ -210,16 +228,15 @@ def analyze_message_with_ai(text: str, user_history_summary: Optional[str] = Non
                     "store": False,
                     "truncation": "disabled",
                 }
-                response = client.responses.create(**payload_dict)
+                response = client.responses.create(**payload_dict, timeout=5)                
                 raw_text = getattr(response, "output_text", None)
                 if not raw_text and hasattr(response, "choices") and response.choices:
                     raw_text = getattr(response.choices[0].message, "content", "")
                 if not raw_text:
-                    raw_text = str(response)
-
-                log_ai_request("yandex_openai", yandex_cloud_model, "https://ai.api.cloud.yandex.net/v1/responses", payload_dict, raw_text)
+                    raw_text = str(response)                
+                log_ai_request("yandex_openai", yandex_cloud_model, "https://ai.api.cloud.yandex.net/v1", payload_dict, raw_text)
             except Exception as ye:
-                try:
+                try:                
                     url = "https://llm.api.cloud.yandex.net/foundationModels/v1/completion"
                     headers = {"Content-Type": "application/json"}
                     if yandex_cloud_api_key:
@@ -227,110 +244,101 @@ def analyze_message_with_ai(text: str, user_history_summary: Optional[str] = Non
                     fallback_payload = {
                         "modelUri": f"gpt://{yandex_cloud_folder}/{yandex_cloud_model}/latest",
                         "completionOptions": {"stream": False, "temperature": 0.2, "maxTokens": 1000},
-                        "messages": [{"role": "system", "text": "Ты строгий робот-модератор. Отвечай строго в формате JSON."}, {"role": "user", "text": prompt}]
+                        "messages": [{"role": "system", "text": prompt}, {"role": "user", "text": safe_text}]
                     }
                     req_data = json.dumps(fallback_payload).encode("utf-8")
                     import urllib.request
                     req = urllib.request.Request(url, data=req_data, headers=headers, method="POST")
-                    with urllib.request.urlopen(req, timeout=10) as resp:
+                    debug_info = {"url": url, "headers": headers, "payload": fallback_payload}
+                    with urllib.request.urlopen(req, timeout=5) as resp:
                         res_json = json.loads(resp.read().decode("utf-8"))
                         alternatives = res_json.get("result", {}).get("alternatives", [])
                         if alternatives:
-                            raw_text = alternatives[0].get("message", {}).get("text", "").strip()
+                            raw_text = alternatives[0].get("message", {}).get("text", "").strip()                    
                     log_ai_request("yandex_urllib", yandex_cloud_model, url, fallback_payload, raw_text)
-                except Exception as ue:
-                    log_ai_request("yandex", yandex_cloud_model, "https://ai.api.cloud.yandex.net/v1", {"error": str(ye), "urllib_error": str(ue)}, "", error=str(ue))
-                    logger.warning(f"YandexGPT API request failed (openai & urllib fallbacks failed): {ye} / {ue}")
+                except Exception as ue:                    
+                    log_ai_request("yandex", yandex_cloud_model, url, {"error": str(ye), "urllib_error": str(ue)}, "", error=str(ue))
+                    logger.warning(f"YandexGPT API request failed (openai & urllib-fallback failed): {ye} / {ue}")
+                    logger.warning(debug_info)
                     return fallback
 
-            # --- OLD URLLIB IMPLEMENTATION (COMMENTED OUT AS REQUESTED) ---
-            # yandex_api_key = os.getenv("YANDEX_API_KEY") or os.getenv("YANDEX_TOKEN")
-            # folder_id = os.getenv("YANDEX_FOLDER_ID", "b1g_default_folder")
-            # url = "https://llm.api.cloud.yandex.net/foundationModels/v1/completion"
-            # headers = {
-            #     "Content-Type": "application/json",
-            # }
-            # if yandex_api_key:
-            #     headers["Authorization"] = f"Api-Key {yandex_api_key}"
-            # 
-            # payload_dict = {
-            #     "modelUri": f"gpt://{folder_id}/{ai_model}/latest",
-            #     "completionOptions": {
-            #         "stream": False,
-            #         "temperature": 0.2,
-            #         "maxTokens": 1000
-            #     },
-            #     "messages": [
-            #         {
-            #             "role": "system",
-            #             "text": "Ты строгий робот-модератор. Отвечай строго в формате JSON."
-            #         },
-            #         {
-            #             "role": "user",
-            #             "text": prompt
-            #         }
-            #     ]
-            # }
-            # req_data = json.dumps(payload_dict).encode("utf-8")
-            #
-            # import urllib.request
-            # req = urllib.request.Request(url, data=req_data, headers=headers, method="POST")
-            # try:
-            #     with urllib.request.urlopen(req, timeout=10) as resp:
-            #         res_json = json.loads(resp.read().decode("utf-8"))
-            #         alternatives = res_json.get("result", {}).get("alternatives", [])
-            #         if alternatives:
-            #             raw_text = alternatives[0].get("message", {}).get("text", "").strip()
-            #     log_ai_request("yandex", ai_model, url, payload_dict, raw_text)
-            # except Exception as ye:
-            #     log_ai_request("yandex", ai_model, url, payload_dict, "", error=str(ye))
-            #     logger.warning(f"YandexGPT API request failed (falling back to rule-based): {ye}")
-            #     return fallback
         else:
             api_key = os.getenv("GEMINI_API_KEY")
             if not api_key:
                 return fallback
 
-            try:
+            try:               
                 from google import genai
                 from google.genai import types
 
-                client = genai.Client(api_key=api_key)
+                gemini_proxy = get_gemini_proxy()
+                http_options = None
+                if gemini_proxy:
+                    http_options = types.HttpOptions(
+                        client_args={"proxy": gemini_proxy, "trust_env": False},
+                        async_client_args={"proxy": gemini_proxy, "trust_env": False},
+                    )
+
+                # Формируем пользовательскую часть запроса (сообщение + контекст)
+                user_message = f'Сообщение для анализа: "{safe_text}"'
+                if user_context:
+                    user_message += f"\n{user_context.strip()}"
+
+                client = genai.Client(api_key=api_key, http_options=http_options)
                 response = client.models.generate_content(
-                    model=ai_model if ai_model else "gemini-2.5-flash",
-                    contents=prompt,
+                    model=ai_model,
+                    contents=user_message,
                     config=types.GenerateContentConfig(
+                        system_instruction=prompt,
                         response_mime_type="application/json",
+                        temperature=0.2,
                     ),
                 )
-                raw_text = response.text.strip() if response and response.text else ""
-                log_ai_request("google", ai_model or "gemini-2.5-flash", f"google.genai.models.generate_content(model={ai_model})", {"prompt": prompt}, raw_text)
+                raw_text = response.text.strip() if response and response.text else ""                
+                log_ai_request(
+                    "google",
+                    ai_model,
+                    f"google.genai.models.generate_content(model={ai_model})",
+                    {"system_instruction": prompt, "contents": user_message},
+                    raw_text,
+                )
+
             except ImportError:
                 import urllib.request
+                user_message = f'Сообщение для анализа: "{safe_text}"'
+                if user_context:
+                    user_message += f"\n{user_context.strip()}"
+
                 payload_dict = {
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"responseMimeType": "application/json"}
+                    "system_instruction": {"parts": [{"text": prompt}]},
+                    "contents": [{"role": "user", "parts": [{"text": user_message}]}],
+                    "generationConfig": {
+                        "responseMimeType": "application/json",
+                        "temperature": 0.2,
+                    }
                 }
+
                 req_data = json.dumps(payload_dict).encode("utf-8")
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{ai_model if ai_model else 'gemini-2.5-flash'}:generateContent?key={api_key}"
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{ai_model}:generateContent?key={api_key}"
                 req = urllib.request.Request(url, data=req_data, headers={"Content-Type": "application/json"}, method="POST")
                 try:
-                    with urllib.request.urlopen(req, timeout=10) as resp:
+                    with open_url_with_optional_proxy(req, timeout=10) as resp:
                         res_json = json.loads(resp.read().decode("utf-8"))
                         candidates = res_json.get("candidates", [])
                         if candidates:
                             parts = candidates[0].get("content", {}).get("parts", [])
                             if parts:
-                                raw_text = parts[0].get("text", "").strip()
-                    log_ai_request("google", ai_model or "gemini-2.5-flash", url, payload_dict, raw_text)
-                except Exception as ge:
-                    log_ai_request("google", ai_model or "gemini-2.5-flash", url, payload_dict, "", error=str(ge))
+                                raw_text = parts[0].get("text", "").strip()                    
+                    log_ai_request("google", ai_model, url, payload_dict, raw_text)
+                except Exception as ge:                    
+                    log_ai_request("google", ai_model, url, payload_dict, "", error=str(ge))
                     raise ge
 
         if not raw_text:
             return fallback
 
         # Clean markdown wrappers if any
+        raw_text = raw_text.strip()       
         if raw_text.startswith("```json"):
             raw_text = raw_text[7:]
         elif raw_text.startswith("```"):
@@ -386,3 +394,17 @@ def analyze_message_with_ai(text: str, user_history_summary: Optional[str] = Non
     except Exception as e:
         logger.warning(f"AI API call failed, using rule-based fallback: {e}")
         return fallback
+
+
+if __name__ == "__main__":
+    test_messages = [
+        "Пошёл на хуй, мудила!",
+        "Ты полный идиот!",        
+        "По-моему тут все недоумки",
+        "Привет, как дела?",
+        "Молодец, спасибо за поддержку!"
+    ]
+    
+    for msg in test_messages:
+        result = analyze_message_with_ai(msg)
+        print(f"Message: {msg}\nAnalysis: {json.dumps(result, ensure_ascii=False, indent=2)}\n{'-'*80}\n")

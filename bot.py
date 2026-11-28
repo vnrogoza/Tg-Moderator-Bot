@@ -33,7 +33,15 @@ if not TOKEN:
     sys.exit(1)
 
 import telebot
-from telebot import types
+from telebot import apihelper, types
+
+TELEGRAM_PROXY = (os.getenv("TELEGRAM_PROXY") or "").strip()
+if TELEGRAM_PROXY:
+    apihelper.proxy = {
+        "http": TELEGRAM_PROXY,
+        "https": TELEGRAM_PROXY,
+    }
+    logger.info("Telegram API requests will use the configured proxy.")
 
 bot = telebot.TeleBot(TOKEN, parse_mode="HTML")
 

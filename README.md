@@ -35,7 +35,9 @@ npm install
 ```env
 PORT=3000
 GEMINI_API_KEY="ваш_ключ_google_gemini"
+GEMINI_PROXY="http://127.0.0.1:3128"
 TELEGRAM_BOT_TOKEN="ваш_токен_из_botfather"
+TELEGRAM_PROXY="http://username:password@proxy.example.com:3128"
 ```
 
 ### 3. Запуск веб-панели с сервером на Python:

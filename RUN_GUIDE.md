@@ -33,7 +33,9 @@ cp .env.example .env
 ```env
 PORT=3000
 GEMINI_API_KEY="ваш_ключ_из_Google_AI_Studio"
+GEMINI_PROXY="http://127.0.0.1:3128"
 TELEGRAM_BOT_TOKEN="ваш_токен_из_BotFather"
+TELEGRAM_PROXY="http://username:password@proxy.example.com:3128"
 ```
 
 ### 3. Установка зависимостей в терминале VS Code (Ctrl + `)

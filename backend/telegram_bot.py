@@ -25,7 +25,17 @@ def http_request(url: str, data: Optional[dict] = None, timeout: int = 10) -> Di
             req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
         else:
             req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+
+        proxy = (os.getenv("TELEGRAM_PROXY") or "").strip()
+        if proxy:
+            opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler({"http": proxy, "https": proxy})
+            )
+            response = opener.open(req, timeout=timeout)
+        else:
+            response = urllib.request.urlopen(req, timeout=timeout)
+
+        with response as resp:
             return json.loads(resp.read().decode("utf-8"))
     except Exception as e:
         return {"ok": False, "description": str(e)}
