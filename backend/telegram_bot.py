@@ -3,8 +3,10 @@ import time
 import json
 import logging
 import threading
+from pathlib import Path
 from typing import Dict, Any, List, Set, Optional
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit
+import urllib.error
 import urllib.request
 try:
     from dotenv import load_dotenv
@@ -17,8 +19,38 @@ from backend.gemini_moderator import analyze_message_with_ai
 
 logger = logging.getLogger("telegram_bot")
 
+ROOT_DIR = Path(__file__).resolve().parent.parent
+_telegram_api_log_lock = threading.Lock()
+
+
+def _telegram_api_logging_enabled() -> bool:
+    return (os.getenv("TELEGRAM_API_LOGGING") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _telegram_api_log(endpoint: str, payload: Optional[dict], response: Dict[str, Any],
+                      request_time: str, response_time: str):
+    request_data = json.dumps(payload or {}, ensure_ascii=False, default=str)
+    response_data = json.dumps(response, ensure_ascii=False, default=str)
+    with _telegram_api_log_lock:
+        with open(ROOT_DIR / "tg_requests.log", "a", encoding="utf-8") as log_file:
+            log_file.write(f"{request_time} REQUEST {endpoint} payload={request_data}\n")
+            log_file.write(f"{response_time} RESPONSE {response_data}\n")
+
+
+def _timestamp() -> str:
+    now = time.time()
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)) + f".{int(now * 1000) % 1000:03d}"
+
 
 def http_request(url: str, data: Optional[dict] = None, timeout: int = 10) -> Dict[str, Any]:
+    logging_enabled = _telegram_api_logging_enabled()
+    request_time = _timestamp()
+    url_parts = urlsplit(url)
+    endpoint = url_parts.path.rsplit("/", 1)[-1]
+    query = urlencode(parse_qsl(url_parts.query, keep_blank_values=True))
+    if query:
+        endpoint = f"{endpoint}?{query}"
+
     try:
         if data is not None:
             body = json.dumps(data).encode("utf-8")
@@ -36,9 +68,22 @@ def http_request(url: str, data: Optional[dict] = None, timeout: int = 10) -> Di
             response = urllib.request.urlopen(req, timeout=timeout)
 
         with response as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            result = json.loads(resp.read().decode("utf-8"))
+        response_details = result
+    except urllib.error.HTTPError as e:
+        response_details = {
+            "httpStatus": e.code,
+            "description": str(e),
+            "body": e.read().decode("utf-8", errors="replace"),
+        }
+        result = {"ok": False, "description": str(e)}
     except Exception as e:
-        return {"ok": False, "description": str(e)}
+        result = {"ok": False, "description": str(e)}
+        response_details = result
+
+    if logging_enabled:
+        _telegram_api_log(endpoint, data, response_details, request_time, _timestamp())
+    return result
 
 
 class TelegramService:

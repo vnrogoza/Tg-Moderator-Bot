@@ -2,6 +2,7 @@ node_modules/
 build/
 dist/
 test/
+doc/
 coverage/
 backend/__pycache__
 .venv/

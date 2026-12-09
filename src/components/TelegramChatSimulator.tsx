@@ -43,6 +43,13 @@ const PRESET_PERSONAS = [
     avatarUrl: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100&auto=format&fit=crop&q=80',
     description: 'Вежливый разработчик',
   },
+  {
+    id: 'user_103',
+    username: 'dmitry_chaos',
+    fullName: 'Дмитрий (Тролль)',
+    avatarUrl: 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=100&auto=format&fit=crop&q=80',
+    description: 'Нарушитель и провокатор',
+  },
 ];
 
 const TEST_SCENARIOS = [

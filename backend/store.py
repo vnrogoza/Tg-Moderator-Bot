@@ -213,6 +213,30 @@ class ChatModerationStore:
         now = int(time.time() * 1000)
 
         initial_users = [
+               {
+                "id": "msg_1",
+                "userId": "user_101",
+                "user": {
+                    "id": "user_101",
+                    "username": "alex_tech",
+                    "fullName": "Алексей Смирнов",
+                    "rating": 14,
+                    "status": "active",
+                    "avatarUrl": initial_users[0]["avatarUrl"],
+                },
+                "text": "Привет всем! Если кому-то нужна помощь с настройкой вебхуков — пишите, подготовил инструкцию.",
+                "timestamp": now - 1000 * 60 * 40,
+                "moderation": {
+                    "score": 4,
+                    "sentiment": "constructive",
+                    "profanityDetected": False,
+                    "profanityWords": [],
+                    "toxicityScore": 0.0,
+                    "categories": ["Взаимопомощь", "Конструктив"],
+                    "explanation": "Предложение бескорыстной помощи участникам чата и полезный материал.",
+                    "action": "allow",
+                },
+            },
             {            
                 "id": "user_102",
                 "username": "anna_dev",
@@ -237,31 +261,33 @@ class ChatModerationStore:
                         "actionTaken": "allow",
                     },
                 ],
-            },            
-            {
-                "id": "user_104",
-                "username": "ivan_coder",
-                "fullName": "Иван Петров",
-                "avatarUrl": "https://images.unsplash.com/photo-1527980965255-d3b416303d12?w=100&auto=format&fit=crop&q=80",
-                "rating": 3,
-                "totalMessages": 6,
-                "toxicMessages": 1,
-                "profanityMessages": 0,
-                "positiveMessages": 3,
-                "status": "active",
-                "lastActivity": now - 1000 * 60 * 5,
-                "riskLevel": "medium",
-                "history": [
-                    {
-                        "id": "h6",
-                        "text": "Подскажите, где посмотреть параметры для Telegram Bot API?",
-                        "timestamp": now - 1000 * 60 * 60,
-                        "score": 1,
-                        "sentiment": "neutral",
-                        "profanity": False,
-                        "actionTaken": "allow",
-                    },
-                ],
+            },
+                        {
+                "id": "msg_3",
+                "userId": "user_103",
+                "user": {
+                    "id": "user_103",
+                    "username": "dmitry_chaos",
+                    "fullName": "Дмитрий Тролль",
+                    "rating": -9,
+                    "status": "active",
+                    "avatarUrl": initial_users[2]["avatarUrl"],
+                },
+                "text": "Админ криворукий даун, удали свой чат и не позорься",
+                "timestamp": now - 1000 * 60 * 25,
+                "isDeleted": True,
+                "moderation": {
+                    "score": -5,
+                    "sentiment": "aggressive",
+                    "profanityDetected": False,
+                    "profanityWords": ["даун"],
+                    "toxicityScore": 0.95,
+                    "categories": ["Оскорбление", "Агрессия", "Троллинг"],
+                    "explanation": "Прямое грубое оскорбление администрации. Токсичность 95%.",
+                    "action": "mute_temp",
+                    "muteDurationMinutes": 120,
+                },
+                "botReply": "🔇 Пользователь @dmitry_chaos временно заблокирован на 2 ч. Причина: Накоплен критический отрицательный рейтинг (-14). Оценка сообщения: [-5/5]",
             },
         ]
 
@@ -269,7 +295,31 @@ class ChatModerationStore:
             self.users[u["id"]] = u
             self._persist_user(u)
 
-        initial_messages = [            
+        initial_messages = [          
+            {
+                "id": "msg_1",
+                "userId": "user_101",
+                "user": {
+                    "id": "user_101",
+                    "username": "alex_tech",
+                    "fullName": "Алексей Смирнов",
+                    "rating": 14,
+                    "status": "active",
+                    "avatarUrl": initial_users[0]["avatarUrl"],
+                },
+                "text": "Привет всем! Если кому-то нужна помощь с настройкой вебхуков — пишите, подготовил инструкцию.",
+                "timestamp": now - 1000 * 60 * 40,
+                "moderation": {
+                    "score": 4,
+                    "sentiment": "constructive",
+                    "profanityDetected": False,
+                    "profanityWords": [],
+                    "toxicityScore": 0.0,
+                    "categories": ["Взаимопомощь", "Конструктив"],
+                    "explanation": "Предложение бескорыстной помощи участникам чата и полезный материал.",
+                    "action": "allow",
+                },
+            },  
             {
                 "id": "msg_2",
                 "userId": "user_102",
@@ -293,31 +343,34 @@ class ChatModerationStore:
                     "explanation": "Искренняя благодарность и позитивный тон.",
                     "action": "allow",
                 },
-            },            
-            {
-                "id": "msg_4",
-                "userId": "user_104",
-                "user": {
-                    "id": "user_104",
-                    "username": "ivan_coder",
-                    "fullName": "Иван Петров",
-                    "rating": 3,
-                    "status": "active",
-                    "avatarUrl": initial_users[1]["avatarUrl"],
-                },
-                "text": "Подскажите пожалуйста, в какой вкладке настраивается вебхук модератора?",
-                "timestamp": now - 1000 * 60 * 10,
-                "moderation": {
-                    "score": 1,
-                    "sentiment": "neutral",
-                    "profanityDetected": False,
-                    "profanityWords": [],
-                    "toxicityScore": 0.0,
-                    "categories": ["Вопрос по теме"],
-                    "explanation": "Вежливый вопрос по функционалу чата.",
-                    "action": "allow",
-                },
             },
+            {
+                "id": "msg_3",
+                "userId": "user_103",
+                "user": {
+                    "id": "user_103",
+                    "username": "dmitry_chaos",
+                    "fullName": "Дмитрий Тролль",
+                    "rating": -9,
+                    "status": "active",
+                    "avatarUrl": initial_users[2]["avatarUrl"],
+                },
+                "text": "Админ криворукий даун, удали свой чат и не позорься",
+                "timestamp": now - 1000 * 60 * 25,
+                "isDeleted": True,
+                "moderation": {
+                    "score": -5,
+                    "sentiment": "aggressive",
+                    "profanityDetected": False,
+                    "profanityWords": ["даун"],
+                    "toxicityScore": 0.95,
+                    "categories": ["Оскорбление", "Агрессия", "Троллинг"],
+                    "explanation": "Прямое грубое оскорбление администрации. Токсичность 95%.",
+                    "action": "mute_temp",
+                    "muteDurationMinutes": 120,
+                },
+                "botReply": "🔇 Пользователь @dmitry_chaos временно заблокирован на 2 ч. Причина: Накоплен критический отрицательный рейтинг (-14). Оценка сообщения: [-5/5]",
+            }            
         ]
 
         self.messages = initial_messages
