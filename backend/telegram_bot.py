@@ -1,4 +1,5 @@
 import os
+import re
 import time
 import json
 import logging
@@ -71,12 +72,32 @@ def http_request(url: str, data: Optional[dict] = None, timeout: int = 10) -> Di
             result = json.loads(resp.read().decode("utf-8"))
         response_details = result
     except urllib.error.HTTPError as e:
+        raw_body = e.read().decode("utf-8", errors="replace")
         response_details = {
             "httpStatus": e.code,
             "description": str(e),
-            "body": e.read().decode("utf-8", errors="replace"),
+            "body": raw_body,
         }
-        result = {"ok": False, "description": str(e)}
+        try:
+            parsed_err = json.loads(raw_body) if raw_body else {}
+        except Exception:
+            parsed_err = {}
+
+        if isinstance(parsed_err, dict) and parsed_err:
+            params = parsed_err.get("parameters") if isinstance(parsed_err.get("parameters"), dict) else {}
+            result = {
+                "ok": False,
+                "error_code": parsed_err.get("error_code", e.code),
+                "description": parsed_err.get("description", str(e)),
+                "parameters": params,
+            }
+        else:
+            result = {"ok": False, "error_code": e.code, "description": str(e), "parameters": {}}
+
+        if e.code == 429 and not result.get("parameters", {}).get("retry_after"):
+            retry_hdr = e.headers.get("Retry-After") if e.headers else None
+            if retry_hdr and str(retry_hdr).isdigit():
+                result.setdefault("parameters", {})["retry_after"] = int(retry_hdr)
     except Exception as e:
         result = {"ok": False, "description": str(e)}
         response_details = result
@@ -181,42 +202,65 @@ class TelegramService:
         self.polling_thread = None
 
     def _polling_loop(self):
+        poll_timeout = 25
         while self.is_polling and self.token:
-            next_delay = 1.0
+            next_delay = 0.2
             try:
-                url = f"https://api.telegram.org/bot{self.token}/getUpdates?offset={self.last_update_id + 1}&limit=20&timeout=4"
-                data = http_request(url, timeout=10)
+                url = (
+                    f"https://api.telegram.org/bot{self.token}/getUpdates"
+                    f"?offset={self.last_update_id + 1}&limit=20&timeout={poll_timeout}"
+                )
+                data = http_request(url, timeout=poll_timeout + 5)
 
                 if data.get("ok") and isinstance(data.get("result"), list):
                     self.consecutive_conflicts = 0
                     self.conflict_detected = False
                     self.last_error = None
-                    for update in data["result"]:
+                    updates = data["result"]
+                    for update in updates:
                         uid = update.get("update_id", 0)
                         if uid > self.last_update_id:
                             self.last_update_id = uid
                         self.handle_webhook_update_sync(update)
-                    next_delay = 1.0
+                    next_delay = 0.1 if updates else 0.2
                 elif not data.get("ok"):
                     desc = str(data.get("description", ""))
-                    is_conflict = "conflict" in desc.lower() or "terminated by other" in desc.lower()
-                    if is_conflict:
-                        self.consecutive_conflicts += 1
-                        self.conflict_detected = True
-                        self.last_error = desc
-                        if self.consecutive_conflicts >= 4:
-                            self.is_polling = False
-                            break
-                        next_delay = min(5.0 * self.consecutive_conflicts, 20.0)
+                    error_code = data.get("error_code")
+                    params = data.get("parameters") or {}
+                    retry_after = params.get("retry_after")
+
+                    if error_code == 429 or "too many requests" in desc.lower() or retry_after is not None:
+                        if retry_after is None:
+                            m = re.search(r"retry\s+after\s+(\d+)", desc, re.IGNORECASE)
+                            if m:
+                                retry_after = int(m.group(1))
+                        wait_seconds = float(retry_after) if retry_after is not None else 5.0
+                        self.last_error = desc or f"HTTP 429: Too Many Requests (retry after {wait_seconds}s)"
+                        logger.warning(f"Telegram rate limit (429): sleeping for {wait_seconds}s")
+                        next_delay = max(1.0, wait_seconds)
                     else:
-                        self.last_error = desc
-                        next_delay = 4.0
+                        is_conflict = "conflict" in desc.lower() or "terminated by other" in desc.lower()
+                        if is_conflict:
+                            self.consecutive_conflicts += 1
+                            self.conflict_detected = True
+                            self.last_error = desc
+                            if self.consecutive_conflicts >= 4:
+                                self.is_polling = False
+                                break
+                            next_delay = min(5.0 * self.consecutive_conflicts, 20.0)
+                        else:
+                            self.last_error = desc
+                            next_delay = 4.0
             except Exception as err:
                 logger.warning(f"Polling loop exception: {err}")
                 next_delay = 4.0
 
             if self.is_polling:
-                time.sleep(next_delay)
+                remaining = next_delay
+                while self.is_polling and remaining > 0:
+                    step = min(remaining, 0.5)
+                    time.sleep(step)
+                    remaining -= step
 
     def send_message_sync(self, chat_id: Any, text: str, reply_to_message_id: Optional[int] = None):
         if not self.token:
@@ -540,7 +584,8 @@ class TelegramService:
             if settings.get("commentNeutralMessages"):
                 self.send_message_sync(chat_id, score_badge, message_id)
         elif score <= -2:
-            self.send_message_sync(chat_id, score_badge, message_id)
+            if settings.get("commentToxicMessages", True):
+                self.send_message_sync(chat_id, score_badge, message_id)
 
     async def handle_webhook_update(self, update: Dict[str, Any]):
         self.handle_webhook_update_sync(update)

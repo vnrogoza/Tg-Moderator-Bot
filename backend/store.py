@@ -213,31 +213,32 @@ class ChatModerationStore:
         now = int(time.time() * 1000)
 
         initial_users = [
-               {
-                "id": "msg_1",
-                "userId": "user_101",
-                "user": {
-                    "id": "user_101",
-                    "username": "alex_tech",
-                    "fullName": "Алексей Смирнов",
-                    "rating": 14,
-                    "status": "active",
-                    "avatarUrl": initial_users[0]["avatarUrl"],
-                },
-                "text": "Привет всем! Если кому-то нужна помощь с настройкой вебхуков — пишите, подготовил инструкцию.",
-                "timestamp": now - 1000 * 60 * 40,
-                "moderation": {
-                    "score": 4,
-                    "sentiment": "constructive",
-                    "profanityDetected": False,
-                    "profanityWords": [],
-                    "toxicityScore": 0.0,
-                    "categories": ["Взаимопомощь", "Конструктив"],
-                    "explanation": "Предложение бескорыстной помощи участникам чата и полезный материал.",
-                    "action": "allow",
-                },
+            {
+                "id": "user_101",
+                "username": "alex_tech",
+                "fullName": "Алексей Смирнов",
+                "avatarUrl": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80",
+                "rating": 14,
+                "totalMessages": 18,
+                "toxicMessages": 0,
+                "profanityMessages": 0,
+                "positiveMessages": 12,
+                "status": "active",
+                "lastActivity": now - 1000 * 60 * 40,
+                "riskLevel": "low",
+                "history": [
+                    {
+                        "id": "h1",
+                        "text": "Привет всем! Если кому-то нужна помощь с настройкой вебхуков — пишите, подготовил инструкцию.",
+                        "timestamp": now - 1000 * 60 * 40,
+                        "score": 4,
+                        "sentiment": "constructive",
+                        "profanity": False,
+                        "actionTaken": "allow",
+                    },
+                ],
             },
-            {            
+            {
                 "id": "user_102",
                 "username": "anna_dev",
                 "fullName": "Анна Кузнецова",
@@ -262,32 +263,30 @@ class ChatModerationStore:
                     },
                 ],
             },
-                        {
-                "id": "msg_3",
-                "userId": "user_103",
-                "user": {
-                    "id": "user_103",
-                    "username": "dmitry_chaos",
-                    "fullName": "Дмитрий Тролль",
-                    "rating": -9,
-                    "status": "active",
-                    "avatarUrl": initial_users[2]["avatarUrl"],
-                },
-                "text": "Админ криворукий даун, удали свой чат и не позорься",
-                "timestamp": now - 1000 * 60 * 25,
-                "isDeleted": True,
-                "moderation": {
-                    "score": -5,
-                    "sentiment": "aggressive",
-                    "profanityDetected": False,
-                    "profanityWords": ["даун"],
-                    "toxicityScore": 0.95,
-                    "categories": ["Оскорбление", "Агрессия", "Троллинг"],
-                    "explanation": "Прямое грубое оскорбление администрации. Токсичность 95%.",
-                    "action": "mute_temp",
-                    "muteDurationMinutes": 120,
-                },
-                "botReply": "🔇 Пользователь @dmitry_chaos временно заблокирован на 2 ч. Причина: Накоплен критический отрицательный рейтинг (-14). Оценка сообщения: [-5/5]",
+            {
+                "id": "user_103",
+                "username": "dmitry_chaos",
+                "fullName": "Дмитрий Тролль",
+                "avatarUrl": "https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=100&auto=format&fit=crop&q=80",
+                "rating": -9,
+                "totalMessages": 5,
+                "toxicMessages": 3,
+                "profanityMessages": 1,
+                "positiveMessages": 0,
+                "status": "active",
+                "lastActivity": now - 1000 * 60 * 25,
+                "riskLevel": "high",
+                "history": [
+                    {
+                        "id": "h4",
+                        "text": "Админ криворукий даун, удали свой чат и не позорься",
+                        "timestamp": now - 1000 * 60 * 25,
+                        "score": -5,
+                        "sentiment": "aggressive",
+                        "profanity": False,
+                        "actionTaken": "mute_temp",
+                    },
+                ],
             },
         ]
 
@@ -295,7 +294,7 @@ class ChatModerationStore:
             self.users[u["id"]] = u
             self._persist_user(u)
 
-        initial_messages = [          
+        initial_messages = [
             {
                 "id": "msg_1",
                 "userId": "user_101",
@@ -319,7 +318,7 @@ class ChatModerationStore:
                     "explanation": "Предложение бескорыстной помощи участникам чата и полезный материал.",
                     "action": "allow",
                 },
-            },  
+            },
             {
                 "id": "msg_2",
                 "userId": "user_102",
@@ -329,7 +328,7 @@ class ChatModerationStore:
                     "fullName": "Анна Кузнецова",
                     "rating": 12,
                     "status": "active",
-                    "avatarUrl": initial_users[0]["avatarUrl"],
+                    "avatarUrl": initial_users[1]["avatarUrl"],
                 },
                 "text": "Спасибо огромное за фикс, всё заработало с первого раза! 👍",
                 "timestamp": now - 1000 * 60 * 30,
@@ -627,7 +626,8 @@ class ChatModerationStore:
             bot_reply = f"🔇 Пользователь @{user['username']} временно заблокирован на {self.settings['muteDurationMinutes']} мин! Накоплен высокий отрицательный рейтинг: {user['rating']} (порог мута: {mute_th}). Оценка сообщения: [{sign}{score}/5]"
         elif score <= -3:
             user["status"] = "warned"
-            bot_reply = f"⚠️ Предупреждение @{user['username']}: оценка сообщения [{score}/5]. Причина: {moderation.get('explanation', '')}. Текущий рейтинг: {user['rating']}. При достижении {mute_th} включится авто-мут."
+            if self.settings.get("commentToxicMessages", True):
+                bot_reply = f"⚠️ Предупреждение @{user['username']}: оценка сообщения [{score}/5]. Причина: {moderation.get('explanation', '')}. Текущий рейтинг: {user['rating']}. При достижении {mute_th} включится авто-мут."
 
         if self.settings.get("autoDeleteProfanity") and moderation.get("profanityDetected"):
             should_delete = True
