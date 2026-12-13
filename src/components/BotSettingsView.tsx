@@ -311,20 +311,6 @@ export function BotSettingsView({ settings, onUpdateSettings, onTestPhrase }: Bo
                   </div>
                 </label>
 
-                <label className="flex items-start gap-2.5 text-xs text-slate-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formData.commentNeutralMessages ?? false}
-                    onChange={(e) => setFormData({ ...formData, commentNeutralMessages: e.target.checked })}
-                    className="w-4 h-4 mt-0.5 rounded text-indigo-600 accent-indigo-600"
-                  />
-                  <div>
-                    <span className="font-medium">Комментировать нейтральные сообщения</span>
-                    <span className="block text-[11px] text-slate-500 font-normal">
-                      По умолчанию отключено: бот не пишет комментарии и не спамит в чат на обычные диалоги.
-                    </span>
-                  </div>
-                </label>
               </div>
             </div>
           </div>

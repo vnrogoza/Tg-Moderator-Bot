@@ -1,7 +1,9 @@
 import os
 import re
 import json
+import asyncio
 import logging
+import threading
 import urllib.request
 from typing import Dict, Any, List, Optional
 try:
@@ -17,10 +19,16 @@ logger = logging.getLogger("gemini_moderator")
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 AI_LOG_PATH = ROOT_DIR / "ai_requests.log"
+_ai_api_log_lock = threading.Lock()
+
+
+def _clean_env_val(raw: Optional[str]) -> str:
+    val = (raw or "").strip()
+    return "" if val.lower() in ("<empty>", "empty", "none", "null") else val
 
 
 def get_gemini_proxy() -> str:
-    return (os.getenv("GEMINI_PROXY") or "").strip()
+    return _clean_env_val(os.getenv("GEMINI_PROXY"))
 
 
 def open_url_with_optional_proxy(req: Any, timeout: int = 10):
@@ -41,8 +49,9 @@ def log_ai_request(provider: str, model: str, url: str, payload: Any, response_t
         timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         payload_str = json.dumps(payload, ensure_ascii=False) if isinstance(payload, (dict, list)) else str(payload)
         line = f"[{timestamp}] PROVIDER: {provider} | MODEL: {model} | URL: {url}\nREQUEST: {payload_str}\nRESPONSE: {response_text or error}\n{'-'*60}\n"
-        with open(AI_LOG_PATH, "a", encoding="utf-8") as f:
-            f.write(line)
+        with _ai_api_log_lock:
+            with open(AI_LOG_PATH, "a", encoding="utf-8") as f:
+                f.write(line)
     except Exception as e:
         logger.warning(f"Failed to write AI API log: {e}")
 
@@ -170,10 +179,15 @@ def analyze_message_with_ai(text: str, user_history_summary: Optional[str] = Non
     except Exception:
         settings = {}
 
-    ai_provider = settings.get("aiProvider", "yandex")
-    ai_provider = "yandex"
-    ai_model = settings.get("aiModelName", "aliceai-llm-flash2" if ai_provider == "yandex" else "gemini-3.6-flash")
-    #ai_model = "aliceai-llm-flash"
+    raw_provider = (settings.get("aiProvider") or "google").strip().lower()
+    ai_provider = raw_provider if raw_provider in ("google", "yandex") else "google"
+    ai_model = (settings.get("aiModelName") or "").strip()
+    if ai_provider == "yandex":
+        if not ai_model or ai_model.startswith("gemini"):
+            ai_model = "yandexgpt-5.1"
+    else:
+        if not ai_model or ai_model.startswith(("yandex", "alice")):
+            ai_model = "gemini-2.5-flash"
 
     safe_text = text.replace('"', '\\"')
     user_context = f"Контекст пользователя: {user_history_summary}\n" if user_history_summary else ""
@@ -205,8 +219,17 @@ def analyze_message_with_ai(text: str, user_history_summary: Optional[str] = Non
     try:
         raw_text = ""
         if ai_provider == "yandex":
-            yandex_cloud_folder = os.getenv("YANDEX_FOLDERID") or os.getenv("YANDEX_FOLDER_ID") or "b1g_default_folder"
-            yandex_cloud_api_key = os.getenv("YANDEX_APIKEY") or os.getenv("YANDEX_API_KEY") or os.getenv("YANDEX_TOKEN") or ""
+            yandex_cloud_folder = (
+                _clean_env_val(os.getenv("YANDEX_FOLDERID"))
+                or _clean_env_val(os.getenv("YANDEX_FOLDER_ID"))
+            )
+            yandex_cloud_api_key = (
+                _clean_env_val(os.getenv("YANDEX_APIKEY"))
+                or _clean_env_val(os.getenv("YANDEX_API_KEY"))
+                or _clean_env_val(os.getenv("YANDEX_TOKEN"))
+            )
+            if not yandex_cloud_api_key or not yandex_cloud_folder:
+                return fallback
             yandex_cloud_model = ai_model
             user_message = f'Сообщение для анализа: "{safe_text}"'
             if user_context:
@@ -249,7 +272,7 @@ def analyze_message_with_ai(text: str, user_history_summary: Optional[str] = Non
                     req_data = json.dumps(fallback_payload).encode("utf-8")
                     import urllib.request
                     req = urllib.request.Request(url, data=req_data, headers=headers, method="POST")
-                    debug_info = {"url": url, "headers": headers, "payload": fallback_payload}
+                    debug_info = {"url": url, "modelUri": fallback_payload.get("modelUri")}
                     with urllib.request.urlopen(req, timeout=5) as resp:
                         res_json = json.loads(resp.read().decode("utf-8"))
                         alternatives = res_json.get("result", {}).get("alternatives", [])
@@ -258,12 +281,11 @@ def analyze_message_with_ai(text: str, user_history_summary: Optional[str] = Non
                     log_ai_request("yandex_urllib", yandex_cloud_model, url, fallback_payload, raw_text)
                 except Exception as ue:                    
                     log_ai_request("yandex", yandex_cloud_model, url, {"error": str(ye), "urllib_error": str(ue)}, "", error=str(ue))
-                    logger.warning(f"YandexGPT API request failed (openai & urllib-fallback failed): {ye} / {ue}")
-                    logger.warning(debug_info)
+                    logger.warning(f"YandexGPT API request failed (openai & urllib-fallback failed): {ye} / {ue} ({debug_info})")
                     return fallback
 
         else:
-            api_key = os.getenv("GEMINI_API_KEY")
+            api_key = _clean_env_val(os.getenv("GEMINI_API_KEY"))
             if not api_key:
                 return fallback
 
@@ -394,6 +416,17 @@ def analyze_message_with_ai(text: str, user_history_summary: Optional[str] = Non
     except Exception as e:
         logger.warning(f"AI API call failed, using rule-based fallback: {e}")
         return fallback
+
+
+async def analyze_message_with_ai_async(
+    text: str,
+    user_history_summary: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Non-blocking async wrapper around analyze_message_with_ai for FastAPI and aiogram 3.
+    Runs the synchronous AI SDK / HTTP calls in a worker thread via asyncio.to_thread.
+    """
+    return await asyncio.to_thread(analyze_message_with_ai, text, user_history_summary)
 
 
 if __name__ == "__main__":

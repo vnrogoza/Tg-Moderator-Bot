@@ -103,9 +103,9 @@ class ChatModerationStore:
             user_rows = cur.fetchall()
 
             if not user_rows:
-                # Seed initial demo data
                 conn.close()
-                self._seed_initial_data()
+                if os.getenv("DEMO_DATA_ENABLED", "false").strip().lower() == "true":
+                    self._seed_initial_data()
                 return
 
             self.users = {}
