@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bot, Save, ShieldAlert, CheckCircle2, AlertCircle, ExternalLink, RefreshCw, Send, Sliders } from 'lucide-react';
+import { Bot, Save, ShieldAlert, CheckCircle2, AlertCircle, RefreshCw, Send, Sliders } from 'lucide-react';
 import { BotSettings, ModerationResult } from '../types';
 
 interface BotSettingsViewProps {
@@ -12,12 +12,6 @@ export function BotSettingsView({ settings, onUpdateSettings, onTestPhrase }: Bo
   const [formData, setFormData] = useState<BotSettings>({ ...settings });
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
-
-  // Telegram bot token test
-  const [botToken, setBotToken] = useState('');
-  const [tokenStatus, setTokenStatus] = useState<{ loading: boolean; success?: boolean; message?: string }>({
-    loading: false,
-  });
 
   // Direct analyzer playground test
   const [testPhrase, setTestPhrase] = useState('');
@@ -95,40 +89,6 @@ export function BotSettingsView({ settings, onUpdateSettings, onTestPhrase }: Bo
       setTimeout(() => setSaveSuccess(false), 3000);
     } finally {
       setIsSaving(false);
-    }
-  };
-
-  const handleConnectTelegram = async () => {
-    if (!botToken.trim()) return;
-    setTokenStatus({ loading: true });
-    try {
-      const res = await fetch('/api/telegram/set-token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: botToken }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setTokenStatus({
-          loading: false,
-          success: true,
-          message: `Успешно подключен бот @${data.botName}!`,
-        });
-        setFormData((prev) => ({
-          ...prev,
-          realTelegramConnected: true,
-          telegramBotUsername: data.botName,
-        }));
-        await fetchTelegramStatus();
-      } else {
-        setTokenStatus({
-          loading: false,
-          success: false,
-          message: data.error || 'Не удалось подключиться к Telegram API.',
-        });
-      }
-    } catch (err: any) {
-      setTokenStatus({ loading: false, success: false, message: err.message });
     }
   };
 
@@ -360,57 +320,6 @@ export function BotSettingsView({ settings, onUpdateSettings, onTestPhrase }: Bo
         </div>
 
         <div className="p-5 space-y-4">
-          <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-200 text-xs text-sky-950 space-y-1.5">
-            <div className="font-bold flex items-center gap-1 text-sky-900">
-              <ExternalLink className="w-3.5 h-3.5" />
-              Инструкция по подключению в 3 шага:
-            </div>
-            <ol className="list-decimal list-inside space-y-1 text-[11px] text-sky-800 font-normal">
-              <li>Откройте Telegram и напишите боту <b>@BotFather</b> команду <code>/newbot</code>.</li>
-              <li>Скопируйте полученный HTTP API Token и вставьте в поле ниже.</li>
-              <li>Добавьте вашего бота в ваш Telegram-чат и назначьте его <b>Администратором</b> (права: удаление сообщений, блокировка участников).</li>
-            </ol>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-xs font-bold text-slate-700">Telegram Bot Token (из @BotFather):</label>
-            <div className="flex items-center gap-2">
-              <input
-                type="password"
-                value={botToken}
-                onChange={(e) => setBotToken(e.target.value)}
-                placeholder="1234567890:ABCdefGHIjklmnOPQRstuvWXyz..."
-                className="flex-1 px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-indigo-500 font-mono text-slate-900"
-              />
-              <button
-                type="button"
-                onClick={handleConnectTelegram}
-                disabled={!botToken.trim() || tokenStatus.loading}
-                className="px-4 py-2 bg-sky-600 text-white rounded-xl text-xs font-bold hover:bg-sky-700 active:scale-95 transition-all disabled:opacity-50 flex items-center gap-1.5"
-              >
-                {tokenStatus.loading && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                Проверить токен
-              </button>
-            </div>
-
-            {tokenStatus.message && (
-              <div
-                className={`text-xs p-2.5 rounded-lg flex items-center gap-1.5 ${
-                  tokenStatus.success
-                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                    : 'bg-rose-50 text-rose-800 border border-rose-200'
-                }`}
-              >
-                {tokenStatus.success ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 text-rose-600" />
-                )}
-                <span>{tokenStatus.message}</span>
-              </div>
-            )}
-          </div>
-
           {/* Polling Notice / Toast */}
           {pollingNotice && (
             <div className="text-xs p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 flex items-center gap-2 animate-in fade-in">

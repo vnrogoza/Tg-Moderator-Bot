@@ -65,7 +65,20 @@ async def _init_telegram_startup():
             res = await telegram_service.init_bot()
             if res.get("success"):
                 print(f"✅ Telegram bot connected: @{res.get('botName')}", flush=True)
-                if os.getenv("TELEGRAM_POLLING_ENABLED") != "false":
+                #if os.getenv("TELEGRAM_POLLING_ENABLED") != "false":
+                webhook_enabled = os.getenv("TELEGRAM_WEBHOOK_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+                webhook_base = (os.getenv("WEBHOOK_BASE_URL") or "").strip().rstrip("/")
+                if webhook_enabled:
+                    if webhook_base:
+                        full_url = f"{webhook_base}/api/telegram/webhook"
+                        wh_res = await telegram_service.set_webhook(full_url)
+                        if wh_res.get("success"):
+                            print(f"🌐 Telegram Webhook установлен: {full_url}", flush=True)
+                        else:
+                            print(f"❌ Ошибка установки Webhook: {wh_res.get('description')}", flush=True)
+                    else:
+                        print("⚠️ TELEGRAM_WEBHOOK_ENABLED=true, но WEBHOOK_BASE_URL не задан!", flush=True)
+                elif os.getenv("TELEGRAM_POLLING_ENABLED", "true").strip().lower() != "false":    
                     await telegram_service.start_polling()
     except Exception as e:
         print(f"Warning initializing Telegram bot: {e}", flush=True)
@@ -153,7 +166,12 @@ async def get_telegram_status():
     return {
         "connected": result.get("success", False),
         "botName": result.get("botName"),
+        "mode": status.get("mode"),
         "isPolling": status.get("isPolling", False),
+        "webhookUrl": status.get("webhookUrl"),
+        "webhookSecretConfigured": status.get("webhookSecretConfigured", False),
+        "lastWebhookAt": status.get("lastWebhookAt"),
+        "activeTasks": status.get("activeTasks", 0),
         "lastUpdateId": status.get("lastUpdateId", 0),
         "conflict": status.get("conflict", False),
         "consecutiveConflicts": status.get("consecutiveConflicts", 0),
@@ -287,13 +305,27 @@ async def post_telegram_set_token(request: Request):
 @app.post("/api/telegram/set-webhook")
 async def post_telegram_set_webhook(request: Request):
     body = await _read_json_body(request)
-    return await telegram_service.set_webhook(body.get("webhookUrl", ""))
+    #return await telegram_service.set_webhook(body.get("webhookUrl", ""))
+    return await telegram_service.set_webhook(
+        body.get("webhookUrl", ""),
+        secret_token=body.get("secretToken"),
+    )
 
 
 @app.post("/api/telegram/webhook")
 async def post_telegram_webhook(request: Request):
+    secret_header = request.headers.get("X-Telegram-Bot-Api-Secret-Token")
     body = await _read_json_body(request)
-    await telegram_service.handle_webhook_update(body)
+    #await telegram_service.handle_webhook_update(body)
+    if not telegram_service.verify_webhook_secret(secret_header):
+        telegram_service.log_incoming_webhook(body, status="rejected_invalid_secret")
+        return JSONResponse({"ok": False, "error": "Invalid secret token"}, status_code=403)
+
+    accepted = telegram_service.enqueue_webhook_update(body)
+    telegram_service.log_incoming_webhook(
+        body,
+        status="queued" if accepted else "skipped_duplicate_or_empty",
+    )
     return {"ok": True}
 
 

@@ -1,9 +1,11 @@
 import os
+import hmac
 import time
 import json
 import asyncio
 import logging
 import threading
+from collections import deque
 from pathlib import Path
 from typing import Dict, Any, List, Set, Optional, AsyncGenerator, cast
 from urllib.parse import urlsplit
@@ -213,6 +215,9 @@ class TelegramService:
     def __init__(self):
         raw_token = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
         self.token: str = "" if raw_token.lower() in ("<empty>", "empty", "none", "null") else raw_token
+        raw_secret = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or "").strip()
+        self.webhook_secret: Optional[str] = None if raw_secret.lower() in ("", "<empty>", "empty", "none", "null") else raw_secret
+        self.webhook_url: Optional[str] = None
         self.bot: Optional[Bot] = None
         self.dp: Dispatcher = Dispatcher()
         self.router: Router = self._build_router()
@@ -222,10 +227,14 @@ class TelegramService:
         self.is_polling: bool = False
         self.polling_task: Optional[asyncio.Task] = None
         self.last_update_id: int = 0
+        self.last_webhook_at: Optional[int] = None
         self.consecutive_conflicts: int = 0
         self.conflict_detected: bool = False
         self.last_error: Optional[str] = None
         self.known_chat_ids: Set[Any] = set()
+        self._background_tasks: Set[asyncio.Task] = set()
+        self._processed_update_ids: deque[int] = deque(maxlen=1000)
+        self._processed_update_set: Set[int] = set()
 
     def _build_router(self) -> Router:
         router = Router()
@@ -375,7 +384,12 @@ class TelegramService:
         return {
             "connected": bool(self.bot_info),
             "botName": self.bot_info.get("username") if self.bot_info else None,
+            "mode": "polling" if self.is_polling else ("webhook" if self.webhook_url else "idle"),
             "isPolling": self.is_polling,
+            "webhookUrl": self.webhook_url,
+            "webhookSecretConfigured": bool(self.webhook_secret),
+            "lastWebhookAt": self.last_webhook_at,
+            "activeTasks": len(self._background_tasks),
             "lastUpdateId": self.last_update_id,
             "conflict": self.conflict_detected,
             "consecutiveConflicts": self.consecutive_conflicts,
@@ -418,6 +432,8 @@ class TelegramService:
             if bot is None:
                 return {"success": False, "description": "Токен не настроен"}
             ok = await bot.delete_webhook(drop_pending_updates=drop_pending_updates)
+            if ok:
+                self.webhook_url = None
             return {"success": bool(ok), "description": None}
         except Exception as e:
             return {"success": False, "description": str(e)}
@@ -434,18 +450,91 @@ class TelegramService:
         except Exception as e:
             return {"ok": False, "description": str(e)}
 
-    async def set_webhook(self, webhook_url: str) -> Dict[str, Any]:
+    #async def set_webhook(self, webhook_url: str) -> Dict[str, Any]:
+    async def set_webhook(self, webhook_url: str, secret_token: Optional[str] = None) -> Dict[str, Any]:
         if not self.token:
             return {"success": False, "description": "Токен не настроен"}
+        clean_url = (webhook_url or "").strip()
+        if not clean_url.startswith("https://"):
+            return {"success": False, "description": "URL вебхука должен начинаться с https://"}
         await self.stop_polling()
+        if secret_token is not None:
+            self.webhook_secret = secret_token.strip() or None
         try:
             bot = self._ensure_bot()
             if bot is None:
                 return {"success": False, "description": "Токен не настроен"}
-            ok = await bot.set_webhook(url=webhook_url)
-            return {"success": bool(ok), "description": None}
+            #ok = await bot.set_webhook(url=webhook_url)
+            #return {"success": bool(ok), "description": None}
+            ok = await bot.set_webhook(
+                url=clean_url,
+                secret_token=self.webhook_secret,
+                allowed_updates=["message", "edited_message", "channel_post", "my_chat_member"],
+                drop_pending_updates=False,
+            )
+            if ok:
+                self.webhook_url = clean_url
+                self.last_error = None
+            return {"success": bool(ok), "webhookUrl": clean_url, "description": None}
         except Exception as e:
+            self.last_error = str(e)
             return {"success": False, "description": str(e)}
+
+    def verify_webhook_secret(self, header_secret: Optional[str]) -> bool:
+        if not self.webhook_secret:
+            return True
+        if not header_secret:
+            return False
+        return hmac.compare_digest(header_secret.strip(), self.webhook_secret)
+
+    def log_incoming_webhook(self, update: Dict[str, Any], status: str = "accepted"):
+        if not _telegram_api_logging_enabled():
+            return
+        now_ts = _timestamp()
+        update_id = update.get("update_id") if isinstance(update, dict) else None
+        event_keys = [k for k in update.keys() if k != "update_id"] if isinstance(update, dict) else []
+        _telegram_api_log(
+            "INCOMING_WEBHOOK /api/telegram/webhook",
+            {"update_id": update_id, "events": event_keys, "raw": update},
+            {"ok": status != "rejected_invalid_secret", "status": status},
+            now_ts,
+            now_ts,
+        )
+
+    def _is_duplicate_update(self, update_id: int) -> bool:
+        if update_id in self._processed_update_set:
+            return True
+        if len(self._processed_update_ids) == self._processed_update_ids.maxlen:
+            oldest = self._processed_update_ids.popleft()
+            self._processed_update_set.discard(oldest)
+        self._processed_update_ids.append(update_id)
+        self._processed_update_set.add(update_id)
+        return False
+
+    def enqueue_webhook_update(self, update: Dict[str, Any]) -> bool:
+        if not update or not isinstance(update, dict):
+            return False
+        update_id = update.get("update_id")
+        if isinstance(update_id, int):
+            if self._is_duplicate_update(update_id):
+                return False
+            if update_id > self.last_update_id:
+                self.last_update_id = update_id
+
+        self.last_webhook_at = int(time.time() * 1000)
+        task = asyncio.create_task(self._process_webhook_update_safe(update))
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        return True
+
+    async def _process_webhook_update_safe(self, update: Dict[str, Any]):
+        try:
+            await self.handle_webhook_update(update)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            self.last_error = f"Webhook task error: {e}"
+            logger.exception(f"Unhandled error in background webhook task: {e}")
 
     async def start_polling(self):
         if self.is_polling or not self.token:
@@ -476,6 +565,8 @@ class TelegramService:
 
     async def close(self):
         await self.stop_polling()
+        if self._background_tasks:
+            await asyncio.gather(*self._background_tasks, return_exceptions=True)
         if self.bot is not None:
             try:
                 await self.bot.session.close()
