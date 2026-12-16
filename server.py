@@ -155,20 +155,43 @@ async def get_settings():
 
 @app.get("/api/telegram/status")
 async def get_telegram_status():
+    webhook_base = (os.getenv("WEBHOOK_BASE_URL") or "").strip().rstrip("/")
+    configured_webhook_url = f"{webhook_base}/api/telegram/webhook" if webhook_base else None
     token = telegram_service.get_token()
     if not token:
         return {
             "connected": False,
+            "mode": "idle",
+            "isPolling": False,
+            "isWebhook": False,
+            "webhookUrl": None,
+            "configuredWebhookUrl": configured_webhook_url,
             "message": "Токен бота не настроен. Добавьте его в настройках или в TELEGRAM_BOT_TOKEN.",
         }
-    result = await telegram_service.init_bot()
+    #result = await telegram_service.init_bot()
     status = telegram_service.get_status()
+    webhook_info = await telegram_service.get_webhook_info()
+    webhook_result = webhook_info.get("result") if webhook_info.get("ok") else None
+    active_webhook_url = webhook_result.get("url") if isinstance(webhook_result, dict) else None
+    if not status.get("connected"):
+        result = await telegram_service.init_bot()
+        status = telegram_service.get_status()
+        if not result.get("success"):
+            return {
+                "connected": False,
+                "error": result.get("error"),
+                **status,
+            }
     return {
-        "connected": result.get("success", False),
-        "botName": result.get("botName"),
-        "mode": status.get("mode"),
+        #"connected": result.get("success", False),
+        #"botName": result.get("botName"),
+        "connected": True,
+        "botName": status.get("botName"),
+        "mode": "polling" if status.get("isPolling") else ("webhook" if active_webhook_url else "idle"),
         "isPolling": status.get("isPolling", False),
-        "webhookUrl": status.get("webhookUrl"),
+        "isWebhook": bool(active_webhook_url),
+        "webhookUrl": active_webhook_url,
+        "configuredWebhookUrl": configured_webhook_url,
         "webhookSecretConfigured": status.get("webhookSecretConfigured", False),
         "lastWebhookAt": status.get("lastWebhookAt"),
         "activeTasks": status.get("activeTasks", 0),
@@ -176,7 +199,8 @@ async def get_telegram_status():
         "conflict": status.get("conflict", False),
         "consecutiveConflicts": status.get("consecutiveConflicts", 0),
         "lastError": status.get("lastError"),
-        "error": result.get("error"),
+        #"error": result.get("error"),
+        "error": None,
     }
 
 
@@ -294,6 +318,25 @@ async def post_telegram_start_polling():
 async def post_telegram_stop_polling():
     await telegram_service.stop_polling()
     return {"success": True, "message": "Long Polling остановлен"}
+
+
+@app.post("/api/telegram/register-webhook")
+async def post_telegram_register_webhook():
+    webhook_base = (os.getenv("WEBHOOK_BASE_URL") or "").strip().rstrip("/")
+    if not webhook_base:
+        return JSONResponse(
+            {"success": False, "description": "Сначала задайте WEBHOOK_BASE_URL в env-настройках."},
+            status_code=400,
+        )
+
+    webhook_url = f"{webhook_base}/api/telegram/webhook"
+    result = await telegram_service.set_webhook(
+        webhook_url,
+        secret_token=os.getenv("TELEGRAM_WEBHOOK_SECRET"),
+    )
+    if not result.get("success"):
+        return JSONResponse(result, status_code=400)
+    return result
 
 
 @app.post("/api/telegram/set-token")

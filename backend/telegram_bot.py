@@ -228,6 +228,8 @@ class TelegramService:
         self.polling_task: Optional[asyncio.Task] = None
         self.last_update_id: int = 0
         self.last_webhook_at: Optional[int] = None
+        self._webhook_info_cache: Optional[Dict[str, Any]] = None
+        self._webhook_info_cache_ts: float = 0.0
         self.consecutive_conflicts: int = 0
         self.conflict_detected: bool = False
         self.last_error: Optional[str] = None
@@ -425,6 +427,7 @@ class TelegramService:
             return {"success": False, "error": str(e)}
 
     async def delete_webhook(self, drop_pending_updates: bool = False) -> Dict[str, Any]:
+        self._webhook_info_cache = None
         if not self.token:
             return {"success": False, "description": "Токен не настроен"}
         try:
@@ -438,20 +441,29 @@ class TelegramService:
         except Exception as e:
             return {"success": False, "description": str(e)}
 
-    async def get_webhook_info(self) -> Dict[str, Any]:
+    #async def get_webhook_info(self) -> Dict[str, Any]:
+    async def get_webhook_info(self, force_refresh: bool = False) -> Dict[str, Any]:        
         if not self.token:
             return {"ok": False, "error": "Токен не настроен"}
+        now = time.time()
+        if not force_refresh and self._webhook_info_cache and (now - self._webhook_info_cache_ts) < 30.0:
+            return self._webhook_info_cache
         try:
             bot = self._ensure_bot()
             if bot is None:
                 return {"ok": False, "error": "Токен не настроен"}
             info = await bot.get_webhook_info()
-            return {"ok": True, "result": info.model_dump(exclude_none=True)}
+            #return {"ok": True, "result": info.model_dump(exclude_none=True)}
+            res = {"ok": True, "result": info.model_dump(exclude_none=True)}
+            self._webhook_info_cache = res
+            self._webhook_info_cache_ts = now
+            return res
         except Exception as e:
             return {"ok": False, "description": str(e)}
 
     #async def set_webhook(self, webhook_url: str) -> Dict[str, Any]:
     async def set_webhook(self, webhook_url: str, secret_token: Optional[str] = None) -> Dict[str, Any]:
+        self._webhook_info_cache = None
         if not self.token:
             return {"success": False, "description": "Токен не настроен"}
         clean_url = (webhook_url or "").strip()
