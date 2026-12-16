@@ -6,6 +6,8 @@ doc/
 coverage/
 backend/__pycache__
 .venv/
+.pylibs/
+.pydeps/
 .vscode/
 .DS_Store
 *.log

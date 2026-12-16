@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bot, Save, ShieldAlert, CheckCircle2, AlertCircle, ExternalLink, RefreshCw, Send, Sliders } from 'lucide-react';
+import { Bot, Save, ShieldAlert, CheckCircle2, AlertCircle, RefreshCw, Send, Sliders } from 'lucide-react';
 import { BotSettings, ModerationResult } from '../types';
 
 interface BotSettingsViewProps {
@@ -13,12 +13,6 @@ export function BotSettingsView({ settings, onUpdateSettings, onTestPhrase }: Bo
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
-  // Telegram bot token test
-  const [botToken, setBotToken] = useState('');
-  const [tokenStatus, setTokenStatus] = useState<{ loading: boolean; success?: boolean; message?: string }>({
-    loading: false,
-  });
-
   // Direct analyzer playground test
   const [testPhrase, setTestPhrase] = useState('');
   const [testResult, setTestResult] = useState<ModerationResult | null>(null);
@@ -29,13 +23,15 @@ export function BotSettingsView({ settings, onUpdateSettings, onTestPhrase }: Bo
     connected?: boolean;
     botName?: string;
     isPolling?: boolean;
+    isWebhook?: boolean;
+    webhookUrl?: string | null;
+    configuredWebhookUrl?: string | null;
     conflict?: boolean;
     consecutiveConflicts?: number;
     lastError?: string;
   }>({});
   const [pollingLoading, setPollingLoading] = useState(false);
   const [pollingNotice, setPollingNotice] = useState<string | null>(null);
-  const [copiedWebhook, setCopiedWebhook] = useState(false);
 
   const fetchTelegramStatus = React.useCallback(async () => {
     try {
@@ -85,6 +81,25 @@ export function BotSettingsView({ settings, onUpdateSettings, onTestPhrase }: Bo
     }
   };
 
+  const handleRegisterWebhook = async () => {
+    setPollingLoading(true);
+    try {
+      const res = await fetch('/api/telegram/register-webhook', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.description || data.error || 'Не удалось зарегистрировать Webhook');
+      }
+      setPollingNotice('Webhook зарегистрирован');
+      await fetchTelegramStatus();
+      setTimeout(() => setPollingNotice(null), 4000);
+    } catch (e) {
+      setPollingNotice(`Ошибка регистрации Webhook: ${e instanceof Error ? e.message : 'неизвестная ошибка'}`);
+      setTimeout(() => setPollingNotice(null), 4000);
+    } finally {
+      setPollingLoading(false);
+    }
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
@@ -95,40 +110,6 @@ export function BotSettingsView({ settings, onUpdateSettings, onTestPhrase }: Bo
       setTimeout(() => setSaveSuccess(false), 3000);
     } finally {
       setIsSaving(false);
-    }
-  };
-
-  const handleConnectTelegram = async () => {
-    if (!botToken.trim()) return;
-    setTokenStatus({ loading: true });
-    try {
-      const res = await fetch('/api/telegram/set-token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: botToken }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setTokenStatus({
-          loading: false,
-          success: true,
-          message: `Успешно подключен бот @${data.botName}!`,
-        });
-        setFormData((prev) => ({
-          ...prev,
-          realTelegramConnected: true,
-          telegramBotUsername: data.botName,
-        }));
-        await fetchTelegramStatus();
-      } else {
-        setTokenStatus({
-          loading: false,
-          success: false,
-          message: data.error || 'Не удалось подключиться к Telegram API.',
-        });
-      }
-    } catch (err: any) {
-      setTokenStatus({ loading: false, success: false, message: err.message });
     }
   };
 
@@ -143,8 +124,6 @@ export function BotSettingsView({ settings, onUpdateSettings, onTestPhrase }: Bo
       setIsTesting(false);
     }
   };
-
-  const currentWebhookUrl = typeof window !== 'undefined' ? `${window.location.origin}/api/telegram/webhook` : '';
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
@@ -311,20 +290,6 @@ export function BotSettingsView({ settings, onUpdateSettings, onTestPhrase }: Bo
                   </div>
                 </label>
 
-                <label className="flex items-start gap-2.5 text-xs text-slate-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formData.commentNeutralMessages ?? false}
-                    onChange={(e) => setFormData({ ...formData, commentNeutralMessages: e.target.checked })}
-                    className="w-4 h-4 mt-0.5 rounded text-indigo-600 accent-indigo-600"
-                  />
-                  <div>
-                    <span className="font-medium">Комментировать нейтральные сообщения</span>
-                    <span className="block text-[11px] text-slate-500 font-normal">
-                      По умолчанию отключено: бот не пишет комментарии и не спамит в чат на обычные диалоги.
-                    </span>
-                  </div>
-                </label>
               </div>
             </div>
           </div>
@@ -349,6 +314,24 @@ export function BotSettingsView({ settings, onUpdateSettings, onTestPhrase }: Bo
             <Bot className="w-5 h-5 text-sky-500" />
             <div>
               <h3 className="text-sm font-bold text-slate-900">Интеграция с реальным Telegram чатом</h3>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 ${
+                  telegramStatus.isPolling
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-slate-100 text-slate-600'
+                }`}>
+                  <span className={`h-2 w-2 rounded-full ${telegramStatus.isPolling ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                  Long Polling
+                </span>
+                <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 ${
+                  telegramStatus.isWebhook
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-slate-100 text-slate-600'
+                }`}>
+                  <span className={`h-2 w-2 rounded-full ${telegramStatus.isWebhook ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                  Webhook
+                </span>
+              </div>
               <p className="text-xs text-slate-500">
                 Подключение бота через официальный Telegram Bot API
               </p>
@@ -374,57 +357,6 @@ export function BotSettingsView({ settings, onUpdateSettings, onTestPhrase }: Bo
         </div>
 
         <div className="p-5 space-y-4">
-          <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-200 text-xs text-sky-950 space-y-1.5">
-            <div className="font-bold flex items-center gap-1 text-sky-900">
-              <ExternalLink className="w-3.5 h-3.5" />
-              Инструкция по подключению в 3 шага:
-            </div>
-            <ol className="list-decimal list-inside space-y-1 text-[11px] text-sky-800 font-normal">
-              <li>Откройте Telegram и напишите боту <b>@BotFather</b> команду <code>/newbot</code>.</li>
-              <li>Скопируйте полученный HTTP API Token и вставьте в поле ниже.</li>
-              <li>Добавьте вашего бота в ваш Telegram-чат и назначьте его <b>Администратором</b> (права: удаление сообщений, блокировка участников).</li>
-            </ol>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-xs font-bold text-slate-700">Telegram Bot Token (из @BotFather):</label>
-            <div className="flex items-center gap-2">
-              <input
-                type="password"
-                value={botToken}
-                onChange={(e) => setBotToken(e.target.value)}
-                placeholder="1234567890:ABCdefGHIjklmnOPQRstuvWXyz..."
-                className="flex-1 px-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-indigo-500 font-mono text-slate-900"
-              />
-              <button
-                type="button"
-                onClick={handleConnectTelegram}
-                disabled={!botToken.trim() || tokenStatus.loading}
-                className="px-4 py-2 bg-sky-600 text-white rounded-xl text-xs font-bold hover:bg-sky-700 active:scale-95 transition-all disabled:opacity-50 flex items-center gap-1.5"
-              >
-                {tokenStatus.loading && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                Проверить токен
-              </button>
-            </div>
-
-            {tokenStatus.message && (
-              <div
-                className={`text-xs p-2.5 rounded-lg flex items-center gap-1.5 ${
-                  tokenStatus.success
-                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                    : 'bg-rose-50 text-rose-800 border border-rose-200'
-                }`}
-              >
-                {tokenStatus.success ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 text-rose-600" />
-                )}
-                <span>{tokenStatus.message}</span>
-              </div>
-            )}
-          </div>
-
           {/* Polling Notice / Toast */}
           {pollingNotice && (
             <div className="text-xs p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 flex items-center gap-2 animate-in fade-in">
@@ -542,30 +474,21 @@ export function BotSettingsView({ settings, onUpdateSettings, onTestPhrase }: Bo
               <input
                 type="text"
                 readOnly
-                value={currentWebhookUrl}
+                value={telegramStatus.configuredWebhookUrl || telegramStatus.webhookUrl || ''}
                 className="flex-1 px-3 py-2 text-xs bg-slate-100 border border-slate-200 rounded-xl font-mono text-slate-600 select-all"
               />
               <button
                 type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(currentWebhookUrl);
-                  setCopiedWebhook(true);
-                  setTimeout(() => setCopiedWebhook(false), 2500);
-                }}
-                className="px-3 py-2 bg-slate-200 text-slate-800 rounded-xl text-xs font-semibold hover:bg-slate-300 transition-colors flex items-center gap-1.5"
+                disabled={pollingLoading}
+                onClick={handleRegisterWebhook}
+                className="px-3 py-2 bg-indigo-600 text-white rounded-xl text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50 transition-colors flex items-center gap-1.5"
               >
-                {copiedWebhook ? (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Скопировано!</span>
-                  </>
-                ) : (
-                  <span>Копировать</span>
-                )}
+                <RefreshCw className={`w-3.5 h-3.5 ${pollingLoading ? 'animate-spin' : ''}`} />
+                <span>{pollingLoading ? 'Регистрация...' : 'Зарегистрировать'}</span>
               </button>
             </div>
             <p className="text-[11px] text-slate-400">
-              Используйте этот URL при переносе бота на собственный сервер со статическим доменом и SSL.
+              Адрес и секрет берутся из WEBHOOK_BASE_URL и TELEGRAM_WEBHOOK_SECRET в env-настройках.
             </p>
           </div>
         </div>
